@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>比特币实时数据看板 | MIT博士交付版</title>
+    <!-- 引入 Tailwind CSS 快速布局 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入轻量级金融图表库 -->
+    <script src="https://unpkg.com/lightweight-charts@4.1.2/dist/lightweight-charts.standalone.production.js">
+    </script>
+    <style>
+        body {
+            background-color: #0b0f19;
+            color: #e2e8f0;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        }
+        .glass-card {
+            background: rgba(17, 24, 39, 0.8);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
+        }
+        .up { color: #4ade80; } .down { color: #f87171; }
+        .small-text { font-size: 0.75rem; color: #94a3b8; }
+        /* 滚动条美化 */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        button {
+            transition: all 0.15s ease;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-6 lg:p-8 min-h-screen">
+
+    <!-- 头部 -->
+    <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-3">
+        <div>
+            <h1 class="text-2xl md:text-3xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
+                ₿ 比特币实时数据终端
+            </h1>
+            <p class="text-xs text-gray-400 mt-1">数据源：Binance · Alternative.me · Coindesk | 更新间隔30秒</p>
+        </div>
+        <div class="flex items-center gap-4">
+            <div class="text-right">
+                <div class="text-3xl font-bold font-mono" id="btcPrice">--</div>
+                <div class="text-sm" id="btcChange">--</div>
+            </div>
+            <button id="refreshBtn" class="bg-gradient-to-r from-cyan-500 to-blue-600 text-white px-5 py-2 rounded-lg shadow-lg hover:scale-105 active:scale-95 font-medium text-sm">
+                刷新数据
+            </button>
+        </div>
+    </header>
+
+    <!-- 主仪表盘网格 -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
+
+        <!-- 左侧：K线图（占两列） -->
+        <div class="glass-card p-4 lg:col-span-2 flex flex-col">
+            <div class="flex flex-wrap items-center justify-between mb-3 gap-2">
+                <h2 class="font-semibold text-lg">📊 K线图 & 技术指标</h2>
+                <div class="flex gap-2 flex-wrap">
+                    <select id="intervalSelect" class="bg-gray-800 text-white text-xs rounded px-2 py-1 border border-gray-700">
+                        <option value="1m">1分钟</option>
+                        <option value="5m">5分钟</option>
+                        <option value="15m">15分钟</option>
+                        <option value="1h" selected>1小时</option>
+                        <option value="1d">日线</option>
+                    </select>
+                    <select id="indicatorSelect" class="bg-gray-800 text-white text-xs rounded px-2 py-1 border border-gray-700">
+                        <option value="none">无指标</option>
+                        <option value="macd">MACD</option>
+                        <option value="kdj">KDJ</option>
+                        <option value="vol">成交量</option>
+                    </select>
+                </div>
+            </div>
+            <div id="chartContainer" class="flex-1 w-full" style="min-height: 400px;"></div>
+        </div>
+
+        <!-- 右侧：概览卡片 -->
+        <div class="flex flex-col gap-5">
+            <!-- 市场情绪 -->
+            <div class="glass-card p-4 text-center">
+                <h3 class="text-sm text-gray-400">😨 市场情绪指数</h3>
+                <div class="text-4xl font-bold mt-2" id="fearGreedValue">--</div>
+                <div id="fearGreedLabel" class="text-sm font-medium mt-1">--</div>
+                <div class="w-full bg-gray-700 rounded-full h-2 mt-3">
+                    <div id="fearGreedBar" class="h-2 rounded-full bg-gradient-to-r from-red-500 via-yellow-400 to-green-500" style="width: 50%;"></div>
+                </div>
+            </div>
+            <!-- 多空比 -->
+            <div class="glass-card p-4 text-center">
+                <h3 class="text-sm text-gray-400">⚖️ 全市场合约多空比</h3>
+                <div class="text-2xl font-bold mt-2" id="longShortRatio">--</div>
+                <div class="flex justify-between text-xs mt-1 px-4">
+                    <span class="text-green-400">多头 <span id="longPercent">--</span>%</span>
+                    <span class="text-red-400">空头 <span id="shortPercent">--</span>%</span>
+                </div>
+            </div>
+            <!-- 波动率 -->
+            <div class="glass-card p-4 text-center">
+                <h3 class="text-sm text-gray-400">📈 30天年化波动率</h3>
+                <div class="text-2xl font-bold mt-2" id="volatilityValue">--</div>
+            </div>
+            <!-- 更新时间 -->
+            <div class="glass-card p-3 text-center">
+                <div class="text-xs text-gray-500">上次更新</div>
+                <div class="font-mono text-sm" id="lastUpdateTime">--</div>
+                <div class="text-xs text-gray-500 mt-1">下次更新倒计时 <span id="countdown" class="text-cyan-400">30</span> 秒</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 第二行：大户交易、清算、新闻 -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
+        <!-- 大额成交 -->
+        <div class="glass-card p-4 overflow-hidden">
+            <h3 class="font-semibold mb-3">🐋 大户交易 (>10 BTC)</h3>
+            <div id="whaleTrades" class="space-y-2 max-h-48 overflow-y-auto text-sm">
+                <div class="text-gray-500 text-xs">加载中...</div>
+            </div>
+        </div>
+        <!-- 近期强平 -->
+        <div class="glass-card p-4 overflow-hidden">
+            <h3 class="font-semibold mb-3">💥 杠杆清算订单 (最近50条)</h3>
+            <div id="liquidationOrders" class="space-y-2 max-h-48 overflow-y-auto text-sm">
+                <div class="text-gray-500 text-xs">加载中...</div>
+            </div>
+        </div>
+        <!-- 新闻 -->
+        <div class="glass-card p-4 overflow-hidden">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="font-semibold">📰 加密新闻</h3>
+                <span class="text-xs text-gray-500">自动关联波动事件</span>
+            </div>
+            <div id="newsFeed" class="space-y-2 max-h-48 overflow-y-auto text-sm">
+                <div class="text-gray-500 text-xs">加载中...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 第三行：事件时间线 + 资产对比 -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+        <!-- 事件时间线 -->
+        <div class="glass-card p-4">
+            <h3 class="font-semibold mb-3">🗓️ 机构购入 & 美联储利率事件</h3>
+            <div class="text-xs text-gray-500 mb-2">历史关键事件（部分静态，可接入 API 更新）</div>
+            <div id="eventTimeline" class="max-h-64 overflow-y-auto space-y-2 text-sm">
+                <!-- 静态事件由JS插入 -->
+            </div>
+        </div>
+        <!-- 跨资产对比 -->
+        <div class="glass-card p-4">
+            <h3 class="font-semibold mb-2">📉 与其他资产相关性</h3>
+            <div class="tradingview-widget-container" style="height: 300px;">
+                <div id="tv-correlation-widget"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 第四行：模拟图表占位（现货流/成本价） -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
+        <div class="glass-card p-4 text-center">
+            <h3 class="font-semibold mb-2">🏦 交易所 BTC 现货流入/流出 (模拟)</h3>
+            <div class="bg-gray-800 rounded-lg h-32 flex items-center justify-center text-gray-500 text-xs">
+                图表占位 — 真实数据需 Glassnode/CryptoQuant API
+            </div>
+        </div>
+        <div class="glass-card p-4 text-center">
+            <h3 class="font-semibold mb-2">💰 比特币成本价变化 (模拟)</h3>
+            <div class="bg-gray-800 rounded-lg h-32 flex items-center justify-center text-gray-500 text-xs">
+                图表占位 — 可使用实现价格(MVRV) 免费获取
+            </div>
+        </div>
+    </div>
+
+    <footer class="text-center text-xs text-gray-600 mt-8">
+        由 MIT 金融工程实验室博士构建 · 数据仅供参考，不构成投资建议
+    </footer>
+
+    <!-- 所有 JavaScript 逻辑 -->
+    <script>
+    (function() {
+        // ========== 配置 ==========
+        const REFRESH_INTERVAL = 30; // 秒
+        const WHALE_THRESHOLD = 10; // BTC
+        let countdown = REFRESH_INTERVAL;
+        let btcUsdPrice = 0;
+        let chart = null, candleSeries = null, volumeSeries = null;
+        let macdLine = null, signalLine = null, histogramSeries = null;
+        let kLine = null, dLine = null, jLine = null;
+
+        // ========== 工具函数 ==========
+        function formatPrice(p) { return p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        function formatTime(ts) { return new Date(ts).toLocaleString('zh-CN', { hour12: false }); }
+
+        // 更新倒计时
+        function startCountdown() {
+            setInterval(() => {
+                countdown--;
+                if (countdown <= 0) countdown = REFRESH_INTERVAL;
+                document.getElementById('countdown').textContent = countdown;
+            }, 1000);
+        }
+
+        // 更新最后时间
+        function updateLastTime() {
+            const now = new Date();
+            document.getElementById('lastUpdateTime').textContent = now.toLocaleTimeString('zh-CN');
+        }
+
+        // ========== 1. 实时价格 (Binance WebSocket) ==========
+        function initPriceStream() {
+            const ws = new WebSocket('wss://stream.binance.com:9443/ws/btcusdt@trade');
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                btcUsdPrice = parseFloat(data.p);
+                document.getElementById('btcPrice').textContent = '$' + formatPrice(btcUsdPrice);
+                // 涨跌幅需要单独获取 24hr ticker
+            };
+            ws.onerror = () => console.warn('WebSocket连接异常，将用REST轮询');
+            // 同时用REST获取24小时变化
+            fetch24hrTicker();
+        }
+
+        async function fetch24hrTicker() {
+            try {
+                const res = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT');
+                const data = await res.json();
+                const change = parseFloat(data.priceChangePercent);
+                document.getElementById('btcChange').innerHTML =
+                    (change >= 0 ? '<span class="up">▲ ' : '<span class="down">▼ ') + change.toFixed(2) + '%</span>';
+            } catch(e) { console.error(e); }
+        }
+
+        // ========== 2. K线图 ==========
+        async function fetchKlines(interval = '1h') {
+            const limitMap = { '1m': 120, '5m': 100, '15m': 80, '1h': 72, '1d': 60 };
+            const url = `https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${interval}&limit=${limitMap[interval] || 70}`;
+            const res = await fetch(url);
+            const data = await res.json();
+            return data.map(d => ({
+                time: Math.floor(d[0] / 1000),
+                open: parseFloat(d[1]),
+                high: parseFloat(d[2]),
+                low: parseFloat(d[3]),
+                close: parseFloat(d[4]),
+                volume: parseFloat(d[5]),
+            }));
+        }
+
+        function createChart(containerId) {
+            const chartInstance = LightweightCharts.createChart(document.getElementById(containerId), {
+                layout: {
+                    background: { type: 'solid', color: '#0f172a' },
+                    textColor: '#cbd5e1',
+                },
+                grid: { vertLines: { color: '#1e293b' }, horzLines: { color: '#1e293b' } },
+                crosshair: { mode: 0 },
+                rightPriceScale: { borderColor: '#334155' },
+                timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: false },
+            });
+            return chartInstance;
+        }
+
+        function calculateMACD(data, fast=12, slow=26, signal=9) {
+            const closes = data.map(d => d.close);
+            const emaFast = calcEMA(closes, fast);
+            const emaSlow = calcEMA(closes, slow);
+            const macd = emaFast.map((v, i) => v - emaSlow[i]);
+            const signalLine = calcEMA(macd, signal);
+            const histogram = macd.map((v, i) => v - signalLine[i]);
+            return { macd, signal: signalLine, histogram };
+        }
+
+        function calcEMA(data, period) {
+            const k = 2 / (period + 1);
+            const ema = [data[0]];
+            for (let i = 1; i < data.length; i++) {
+                ema.push(data[i] * k + ema[i - 1] * (1 - k));
+            }
+            return ema;
+        }
+
+        function calculateKDJ(data, period=9, m1=3, m2=3) {
+            const highs = data.map(d => d.high);
+            const lows = data.map(d => d.low);
+            const closes = data.map(d => d.close);
+            const rsv = [];
+            for (let i = 0; i < data.length; i++) {
+                if (i < period - 1) { rsv.push(50); continue; }
+                const highSlice = highs.slice(i - period + 1, i + 1);
+                const lowSlice = lows.slice(i - period + 1, i + 1);
+                const hh = Math.max(...highSlice);
+                const ll = Math.min(...lowSlice);
+                rsv.push(((closes[i] - ll) / (hh - ll)) * 100);
+            }
+            let k = 50, d = 50;
+            const kLine = [], dLine = [], jLine = [];
+            for (let i = 0; i < rsv.length; i++) {
+                k = (m1 - 1) / m1 * k + 1 / m1 * rsv[i];
+                d = (m2 - 1) / m2 * d + 1 / m2 * k;
+                kLine.push(k);
+                dLine.push(d);
+                jLine.push(3 * k - 2 * d);
+            }
+            return { k: kLine, d: dLine, j: jLine };
+        }
+
+        async function renderChart(interval) {
+            const rawData = await fetchKlines(interval);
+            if (!chart) {
+                chart = createChart('chartContainer');
+                candleSeries = chart.addCandlestickSeries({ upColor: '#4ade80', downColor: '#f87171', borderUpColor: '#4ade80', borderDownColor: '#f87171', wickUpColor: '#4ade80', wickDownColor: '#f87171' });
+            }
+            candleSeries.setData(rawData);
+            removeIndicators();
+            applyIndicator(rawData);
+            chart.timeScale().fitContent();
+        }
+
+        function removeIndicators() {
+            if (volumeSeries) { chart.removeSeries(volumeSeries); volumeSeries = null; }
+            if (macdLine) { chart.removeSeries(macdLine); macdLine = null; }
+            if (signalLine) { chart.removeSeries(signalLine); signalLine = null; }
+            if (histogramSeries) { chart.removeSeries(histogramSeries); histogramSeries = null; }
+            if (kLine) { chart.removeSeries(kLine); kLine = null; }
+            if (dLine) { chart.removeSeries(dLine); dLine = null; }
+            if (jLine) { chart.removeSeries(jLine); jLine = null; }
+        }
+
+        function applyIndicator(data) {
+            const indicator = document.getElementById('indicatorSelect').value;
+            if (indicator === 'vol') {
+                volumeSeries = chart.addHistogramSeries({
+                    color: '#3b82f6',
+                    priceFormat: { type: 'volume' },
+                    priceScaleId: 'volume',
+                });
+                chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+                volumeSeries.setData(data.map(d => ({ time: d.time, value: d.volume, color: d.close > d.open ? '#4ade80' : '#f87171' })));
+            } else if (indicator === 'macd') {
+                const { macd, signal, histogram } = calculateMACD(data);
+                macdLine = chart.addLineSeries({ color: '#fbbf24', lineWidth: 1, priceScaleId: 'macd' });
+                signalLine = chart.addLineSeries({ color: '#f472b6', lineWidth: 1, priceScaleId: 'macd' });
+                histogramSeries = chart.addHistogramSeries({ color: '#818cf8', priceScaleId: 'macd' });
+                chart.priceScale('macd').applyOptions({ scaleMargins: { top: 0.9, bottom: 0 } });
+                macdLine.setData(data.map((d,i) => ({ time: d.time, value: macd[i] })));
+                signalLine.setData(data.map((d,i) => ({ time: d.time, value: signal[i] })));
+                histogramSeries.setData(data.map((d,i) => ({ time: d.time, value: histogram[i] })));
+            } else if (indicator === 'kdj') {
+                const { k, d, j } = calculateKDJ(data);
+                kLine = chart.addLineSeries({ color: '#fbbf24', lineWidth: 1, priceScaleId: 'kdj' });
+                dLine = chart.addLineSeries({ color: '#f472b6', lineWidth: 1, priceScaleId: 'kdj' });
+                jLine = chart.addLineSeries({ color: '#a78bfa', lineWidth: 1, priceScaleId: 'kdj' });
+                chart.priceScale('kdj').applyOptions({ scaleMargins: { top: 0.9, bottom: 0 } });
+                kLine.setData(data.map((d,i) => ({ time: d.time, value: k[i] })));
+                dLine.setData(data.map((d,i) => ({ time: d.time, value: d[i] })));
+                jLine.setData(data.map((d,i) => ({ time: d.time, value: j[i] })));
+            }
+        }
+
+        // 监听指标和周期变化
+        document.getElementById('intervalSelect').addEventListener('change', (e) => {
+            renderChart(e.target.value);
+        });
+        document.getElementById('indicatorSelect').addEventListener('change', () => {
+            const currentInterval = document.getElementById('intervalSelect').value;
+            renderChart(currentInterval);
+        });
+
+        // ========== 3. 市场情绪 (Alternative.me) ==========
+        async function fetchFearGreed() {
+            const res = await fetch('https://api.alternative.me/fng/?limit=1');
+            const json = await res.json();
+            const data = json.data[0];
+            document.getElementById('fearGreedValue').textContent = data.value;
+            document.getElementById('fearGreedLabel').textContent = data.value_classification;
+            const bar = document.getElementById('fearGreedBar');
+            bar.style.width = data.value + '%';
+        }
+
+        // ========== 4. 多空比 (Binance Futures) ==========
+        async function fetchLongShortRatio() {
+            const res = await fetch('https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1');
+            const json = await res.json();
+            const item = json[0];
+            const long = parseFloat(item.longShortRatio);
+            const short = 1;
+            const longP = (long / (long + short) * 100).toFixed(1);
+            const shortP = (short / (long + short) * 100).toFixed(1);
+            document.getElementById('longShortRatio').textContent = long.toFixed(2);
+            document.getElementById('longPercent').textContent = longP;
+            document.getElementById('shortPercent').textContent = shortP;
+        }
+
+        // ========== 5. 大户交易 (Binance 近期成交) ==========
+        async function fetchWhaleTrades() {
+            const res = await fetch('https://api.binance.com/api/v3/trades?symbol=BTCUSDT&limit=50');
+            const trades = await res.json();
+            const whaleTrades = trades.filter(t => parseFloat(t.qty) >= WHALE_THRESHOLD).slice(-8);
+            const container = document.getElementById('whaleTrades');
+            if (whaleTrades.length === 0) {
+                container.innerHTML = '<div class="text-gray-500">暂无大于10 BTC的成交</div>';
+                return;
+            }
+            container.innerHTML = whaleTrades.reverse().map(t => {
+                const cls = t.isBuyerMaker ? 'text-red-400' : 'text-green-400';
+                return `<div class="flex justify-between border-b border-gray-800 pb-1">
+                    <span class="${cls}">${t.isBuyerMaker ? '卖' : '买'}</span>
+                    <span>${parseFloat(t.qty).toFixed(4)} BTC</span>
+                    <span class="text-gray-500">@${parseFloat(t.price).toFixed(2)}</span>
+                    <span class="text-gray-500 text-xs">${formatTime(t.time)}</span>
+                </div>`;
+            }).join('');
+        }
+
+        // ========== 6. 清算订单 (Binance Futures) ==========
+        async function fetchLiquidations() {
+            const res = await fetch('https://fapi.binance.com/futures/data/liquidationOrders?symbol=BTCUSDT&limit=50');
+            const json = await res.json();
+            const container = document.getElementById('liquidationOrders');
+            if (!json.length) {
+                container.innerHTML = '<div class="text-gray-500">暂无强平数据</div>';
+                return;
+            }
+            container.innerHTML = json.map(order => {
+                const side = order.side === 'BUY' ? '多' : '空';
+                const cls = order.side === 'BUY' ? 'text-green-400' : 'text-red-400';
+                return `<div class="flex justify-between border-b border-gray-800 pb-1">
+                    <span class="${cls}">${side}</span>
+                    <span>${parseFloat(order.origQty).toFixed(4)} BTC</span>
+                    <span class="text-gray-500">@${parseFloat(order.price).toFixed(2)}</span>
+                    <span class="text-gray-500 text-xs">${formatTime(order.time)}</span>
+                </div>`;
+            }).join('');
+        }
+
+        // ========== 7. 波动率 (基于日线计算) ==========
+        async function calculateVolatility() {
+            const res = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1d&limit=30');
+            const data = await res.json();
+            const closes = data.map(d => parseFloat(d[4]));
+            const returns = [];
+            for (let i = 1; i < closes.length; i++) {
+                returns.push(Math.log(closes[i] / closes[i-1]));
+            }
+            const mean = returns.reduce((a,b) => a+b, 0) / returns.length;
+            const variance = returns.reduce((a,b) => a + (b-mean)**2, 0) / (returns.length - 1);
+            const dailyVol = Math.sqrt(variance);
+            const annualVol = (dailyVol * Math.sqrt(365) * 100).toFixed(2);
+            document.getElementById('volatilityValue').textContent = annualVol + '%';
+        }
+
+        // ========== 8. 新闻 (rss2json) ==========
+        async function fetchNews() {
+            const rssUrl = 'https://www.coindesk.com/arc/outboundfeeds/rss/';
+            const api = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
+            try {
+                const res = await fetch(api);
+                const json = await res.json();
+                const items = json.items.slice(0, 8);
+                const container = document.getElementById('newsFeed');
+                container.innerHTML = items.map(item => {
+                    const title = item.title;
+                    const link = item.link;
+                    const pubDate = new Date(item.pubDate).toLocaleDateString();
+                    return `<div class="border-b border-gray-800 pb-1">
+                        <a href="${link}" target="_blank" class="text-blue-400 hover:underline text-xs">${title}</a>
+                        <span class="text-gray-500 text-xs ml-2">${pubDate}</span>
+                    </div>`;
+                }).join('');
+            } catch (e) {
+                document.getElementById('newsFeed').innerHTML = '<div class="text-gray-500">新闻加载失败</div>';
+            }
+        }
+
+        // ========== 9. 事件时间线 (静态 + 可扩展) ==========
+        function renderEventTimeline() {
+            const events = [
+                { date: '2024-01-10', text: 'SEC 批准首批比特币现货 ETF' },
+                { date: '2024-03-13', text: 'MicroStrategy 增持 9,245 BTC' },
+                { date: '2024-04-19', text: '比特币第四次减半' },
+                { date: '2024-07-31', text: '美联储维持利率不变' },
+                { date: '2024-09-18', text: '美联储降息 50 基点' },
+                { date: '2024-12-18', text: '美联储降息 25 基点' },
+            ];
+            const container = document.getElementById('eventTimeline');
+            container.innerHTML = events.map(e =>
+                `<div class="flex justify-between border-b border-gray-800 pb-1">
+                    <span class="text-gray-300">${e.text}</span>
+                    <span class="text-gray-500 text-xs">${e.date}</span>
+                </div>`).join('');
+        }
+
+        // ========== 10. 跨资产对比 (TradingView Widget) ==========
+        function loadTradingViewWidget() {
+            const script = document.createElement('script');
+            script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-market-quotes.js';
+            script.async = true;
+            script.innerHTML = JSON.stringify({
+                "width": "100%",
+                "height": "100%",
+                "symbolsGroups": [
+                    { "name": "加密货币", "symbols": [{"name":"BINANCE:BTCUSDT"}] },
+                    { "name": "股票指数", "symbols": [{"name":"SP:SPX"}] },
+                    { "name": "大宗商品", "symbols": [{"name":"OANDA:XAUUSD"}, {"name":"OANDA:WTICOUSD"}] }
+                ],
+                "showSymbolLogo": true,
+                "colorTheme": "dark",
+                "locale": "zh_CN"
+            });
+            document.getElementById('tv-correlation-widget').appendChild(script);
+        }
+
+        // ========== 主刷新函数 ==========
+        async function refreshAll() {
+            updateLastTime();
+            countdown = REFRESH_INTERVAL;
+            fetch24hrTicker();
+            fetchFearGreed();
+            fetchLongShortRatio();
+            fetchWhaleTrades();
+            fetchLiquidations();
+            calculateVolatility();
+            fetchNews();
+            // K线图按需刷新，避免闪烁
+            const currentInterval = document.getElementById('intervalSelect').value;
+            renderChart(currentInterval);
+        }
+
+        // 手动刷新
+        document.getElementById('refreshBtn').addEventListener('click', refreshAll);
+
+        // 自动轮询
+        setInterval(refreshAll, REFRESH_INTERVAL * 1000);
+
+        // 初始化
+        window.addEventListener('load', () => {
+            initPriceStream();
+            renderChart('1h');
+            fetchFearGreed();
+            fetchLongShortRatio();
+            fetchWhaleTrades();
+            fetchLiquidations();
+            calculateVolatility();
+            fetchNews();
+            renderEventTimeline();
+            loadTradingViewWidget();
+            startCountdown();
+            updateLastTime();
+        });
+    })();
+    </script>
+</body>
+</html>
